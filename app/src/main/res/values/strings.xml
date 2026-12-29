@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Zahira Launcher Community</string>
+    <string name="accessibility_label">Zahira Startknopf</string>
+    <string name="accessibility_description">Leitet den Home-Knopf der Fernbedienung auf die Zahira-Startseite um und ermöglicht den Sleep-Timer. Zahira liest dabei keine Bildschirminhalte.</string>
+</resources>
