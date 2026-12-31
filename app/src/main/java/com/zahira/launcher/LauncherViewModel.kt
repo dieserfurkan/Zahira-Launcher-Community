@@ -18,6 +18,8 @@ import com.zahira.launcher.data.PinHasher
 import com.zahira.launcher.data.StorageInsights
 import com.zahira.launcher.data.SystemMonitor
 import com.zahira.launcher.data.SystemStats
+import com.zahira.launcher.data.MemoryGovernor
+import com.zahira.launcher.data.MemoryPressure
 import com.zahira.launcher.data.WeatherLocation
 import com.zahira.launcher.data.WeatherReport
 import com.zahira.launcher.system.HomeRedirect
@@ -103,9 +105,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val weatherRefresh = MutableStateFlow(0)
     private var appsJob: Job? = null
+    private var statsJob: Job? = null
+    private var storageJob: Job? = null
+    private var statusJob: Job? = null
+    private val foreground = MutableStateFlow(false)
+    private val governor = MemoryGovernor()
+    private val memoryPressure = MutableStateFlow(MemoryPressure.NORMAL)
+    private var lastWeatherTrigger = 0
 
     private val packageReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = reloadApps()
+        override fun onReceive(context: Context, intent: Intent) {
+            appRepository.invalidatePackage(intent.data?.schemeSpecificPart)
+            reloadApps(debounce = true)
+        }
     }
 
     init {
@@ -121,17 +133,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         viewModelScope.launch {
             val location = prefs.settings.map { it.city to it.showWeather }.distinctUntilChanged()
-            combine(location, weatherRefresh) { loc, trigger -> Triple(loc.first, loc.second, trigger) }
-                .collectLatest { (city, show, trigger) -> runWeather(city, show, forced = trigger > 0) }
+            val permitted = combine(foreground, memoryPressure) { visible, pressure ->
+                visible && pressure != MemoryPressure.CRITICAL
+            }.distinctUntilChanged()
+            combine(location, weatherRefresh, permitted) { loc, trigger, visible ->
+                Pair(Triple(loc.first, loc.second, trigger), visible)
+            }.collectLatest { (request, visible) ->
+                if (visible) runWeather(request.first, request.second, forced = request.third != lastWeatherTrigger)
+            }
         }
     }
 
-    private fun reloadApps() {
+    fun setForeground(visible: Boolean) {
+        foreground.value = visible
+        if (!visible) {
+            statsJob?.cancel()
+            storageJob?.cancel()
+            if ((getApplication<Application>() as ZahiraApp).performanceProfile.constrained) appRepository.trimArtwork()
+        } else if (_screen.value == Screen.Clean && _storage.value is StorageState.Loading) {
+            loadStorage()
+        }
+    }
+
+    private fun reloadApps(debounce: Boolean = false) {
         appsJob?.cancel()
-        appsJob = viewModelScope.launch { _apps.value = appRepository.loadApps() }
+        appsJob = viewModelScope.launch {
+            if (debounce) delay(350)
+            _apps.value = appRepository.loadApps()
+        }
     }
 
     private suspend fun runWeather(city: WeatherLocation?, show: Boolean, forced: Boolean) {
+        lastWeatherTrigger = weatherRefresh.value
         if (!show) {
             _weather.value = WeatherState.Hidden
             return
@@ -168,17 +201,36 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshStats() {
-        _stats.value = SystemMonitor.read(context)
+        if (statsJob?.isActive == true) return
+        statsJob = viewModelScope.launch {
+            try {
+                val sample = withContext(Dispatchers.IO) { SystemMonitor.read(context) }
+                val next = governor.observe(sample.ramTotal, sample.ramFree, sample.lowMemory, sample.lowMemoryThreshold)
+                appRepository.applyPressure(next)
+                memoryPressure.value = next
+                _stats.value = sample.copy(pressure = next)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _stats.value = null
+            }
+        }
     }
 
     fun refreshStatus() {
-        _redirect.value = HomeRedirect.status(context)
         refreshStats()
+        if (statusJob?.isActive == true) return
+        statusJob = viewModelScope.launch {
+            _redirect.value = withContext(Dispatchers.IO) { HomeRedirect.status(context) }
+        }
     }
 
     fun open(screen: Screen) {
         _screen.value = screen
-        if (screen == Screen.Clean) loadStorage() else resetBoost()
+        if (screen == Screen.Clean) loadStorage() else {
+            storageJob?.cancel()
+            resetBoost()
+        }
     }
 
     fun loadStorage() {
@@ -186,8 +238,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             _storage.value = StorageState.NoAccess
             return
         }
+        if (storageJob?.isActive == true) return
         if (_storage.value !is StorageState.Ready) _storage.value = StorageState.Loading
-        viewModelScope.launch {
+        storageJob = viewModelScope.launch {
             val apps = _apps.value ?: appRepository.loadApps()
             _storage.value = StorageState.Ready(StorageInsights.load(context, apps))
         }
@@ -196,11 +249,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Beendet eine App im Hintergrund. Läuft sie gerade sichtbar, lässt Android sie in Ruhe. */
     fun stopApp(pkg: String, label: String) {
         context.getSystemService(android.app.ActivityManager::class.java).killBackgroundProcesses(pkg)
-        toast("$label wurde beendet")
+        toast("Android wurde gebeten, $label im Hintergrund zu beenden")
         refreshStats()
     }
 
     fun goHome() {
+        storageJob?.cancel()
         _screen.value = Screen.Home
         _homeSignal.value += 1
     }

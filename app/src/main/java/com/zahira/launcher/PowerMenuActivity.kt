@@ -121,7 +121,7 @@ class PowerMenuActivity : ComponentActivity() {
             val result = SystemMonitor.boost(this@PowerMenuActivity)
             Toast.makeText(
                 this@PowerMenuActivity,
-                "${Formatter.formatShortFileSize(this@PowerMenuActivity, result.freedBytes)} freigeräumt · " +
+                "Launcher-Bildcache geleert · " +
                     "${Formatter.formatShortFileSize(this@PowerMenuActivity, result.ramFreeAfter)} RAM frei",
                 Toast.LENGTH_LONG,
             ).show()
@@ -195,7 +195,7 @@ private fun PowerMenu(
             @Suppress("DEPRECATION")
             PowerRow(Icons.Rounded.VolumeOff, "Stumm an/aus", null, onMute)
             PowerRow(Icons.Rounded.Home, "Zahira-Startseite", null, onHome)
-            PowerRow(Icons.Rounded.RocketLaunch, "Booster", "Hintergrund-Apps beenden", onBoost)
+            PowerRow(Icons.Rounded.RocketLaunch, "Booster", "Launcher-Bildcache leeren", onBoost)
             PowerRow(Icons.Rounded.Bedtime, if (sleepActive) "Sleep-Timer aus" else "Sleep-Timer 30 Min", if (sleepActive) "Läuft gerade" else null, onSleep)
             PowerRow(Icons.Rounded.RestartAlt, "Neu starten", "System-Power-Menü", onRestart)
             PowerRow(Icons.Rounded.Close, "Schließen", null, onClose)
