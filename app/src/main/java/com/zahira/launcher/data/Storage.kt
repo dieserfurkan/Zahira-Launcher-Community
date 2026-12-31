@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.Process
 import android.os.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -44,6 +46,7 @@ object StorageInsights {
         val stats = context.getSystemService(StorageStatsManager::class.java)
         val user = Process.myUserHandle()
         apps.mapNotNull { app ->
+            coroutineContext.ensureActive()
             try {
                 val s = stats.queryStatsForPackage(StorageManager.UUID_DEFAULT, app.packageName, user)
                 AppStorage(app.packageName, app.label, s.appBytes, s.dataBytes, s.cacheBytes, app.isSystem)

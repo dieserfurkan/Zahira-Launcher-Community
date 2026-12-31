@@ -2,6 +2,7 @@ package com.zahira.launcher.data
 
 import android.app.ActivityManager
 import android.content.Context
+import com.zahira.launcher.zahira
 import android.os.Environment
 import android.os.StatFs
 import java.util.Base64
@@ -16,9 +17,12 @@ data class SystemStats(
     val ramTotal: Long,
     val storageFree: Long,
     val storageTotal: Long,
+    val lowMemory: Boolean = false,
+    val lowMemoryThreshold: Long = 0L,
+    val pressure: MemoryPressure = MemoryPressure.NORMAL,
 )
 
-data class BoostResult(val freedBytes: Long, val ramFreeAfter: Long)
+data class BoostResult(val ramAvailableDelta: Long, val ramFreeAfter: Long)
 
 object SystemMonitor {
 
@@ -27,21 +31,17 @@ object SystemMonitor {
         val memory = ActivityManager.MemoryInfo()
         am.getMemoryInfo(memory)
         val storage = StatFs(Environment.getDataDirectory().path)
-        return SystemStats(memory.availMem, memory.totalMem, storage.availableBytes, storage.totalBytes)
+        return SystemStats(memory.availMem, memory.totalMem, storage.availableBytes, storage.totalBytes, memory.lowMemory, memory.threshold)
     }
 
-    /** Beendet die Hintergrundprozesse aller Apps (laufende Vordergrund-Apps und Dienste lässt Android in Ruhe). */
+    /** Releases only reconstructible launcher-owned artwork. Does not stop third-party/system apps. */
     suspend fun boost(context: Context): BoostResult = withContext(Dispatchers.IO) {
-        val am = context.getSystemService(ActivityManager::class.java)
         val before = read(context).ramFree
-        for (app in context.packageManager.getInstalledApplications(0)) {
-            if (app.packageName == context.packageName) continue
-            am.killBackgroundProcesses(app.packageName)
-        }
-        // Android braucht einen Moment, bis der freigegebene Speicher in den Zahlen auftaucht.
-        delay(1500)
+        context.zahira.appRepository.trimArtwork()
+        delay(300)
         val after = read(context).ramFree
-        BoostResult((after - before).coerceAtLeast(0L), after)
+        // This is a snapshot delta, not proof that the action freed physical RAM.
+        BoostResult(after - before, after)
     }
 }
 

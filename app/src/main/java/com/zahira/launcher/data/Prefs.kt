@@ -97,7 +97,7 @@ class PrefsRepository(context: Context) {
             pinHash = p[Keys.PIN_HASH],
             pinSalt = p[Keys.PIN_SALT],
             protectSettings = p[Keys.PROTECT_SETTINGS] ?: false,
-            themeId = p[Keys.THEME] ?: "midnight",
+            themeId = p[Keys.THEME] ?: "studio",
             userName = p[Keys.USER_NAME] ?: "",
             showSeconds = p[Keys.SHOW_SECONDS] ?: false,
             showWeather = p[Keys.SHOW_WEATHER] ?: false,
