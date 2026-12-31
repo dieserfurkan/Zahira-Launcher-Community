@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.zahira.launcher.BoostState
 import com.zahira.launcher.LauncherViewModel
+import com.zahira.launcher.zahira
 import com.zahira.launcher.Screen
 import com.zahira.launcher.StorageState
 import com.zahira.launcher.WeatherState
@@ -103,19 +104,20 @@ fun LauncherRoot(vm: LauncherViewModel) {
     }
 
     // Die Startseite leuchtet sanft in der Farbe der App, die gerade im Fokus ist.
+    val lowRam = LocalContext.current.zahira.performanceProfile.constrained
     var focusTint by remember { mutableStateOf<Int?>(null) }
     val glow by animateColorAsState(
-        targetValue = if (screen == Screen.Home) focusTint?.let { Color(it) } ?: Color.Transparent else Color.Transparent,
+        targetValue = if (!lowRam && screen == Screen.Home) focusTint?.let { Color(it) } ?: Color.Transparent else Color.Transparent,
         animationSpec = tween(GLOW_FADE_MS),
         label = "focusGlow",
     )
-    val focusSink = remember { { tint: Int? -> focusTint = tint } }
+    val focusSink = remember(lowRam) { { tint: Int? -> if (!lowRam) focusTint = tint } }
 
     ZahiraTheme(theme) {
         Box(
             Modifier
                 .fillMaxSize()
-                .launcherBackground(theme)
+                .launcherBackground(theme, constrained = lowRam)
                 .drawBehind {
                     if (glow.alpha > 0f) {
                         val center = Offset(size.width * 0.5f, size.height * 0.15f)
@@ -166,7 +168,7 @@ private fun LauncherContent(
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 vm.refreshStats()
-                delay(STATS_INTERVAL_MS)
+                delay(context.zahira.performanceProfile.statsIntervalMs)
             }
         }
     }

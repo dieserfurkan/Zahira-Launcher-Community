@@ -96,9 +96,9 @@ fun CleanScreen(
                             Text("Booster", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Text(
                                 text = when (boost) {
-                                    BoostState.Idle -> "Hintergrund-Apps beenden"
-                                    BoostState.Running -> "Räume auf …"
-                                    is BoostState.Done -> "${size(boost.result.freedBytes)} freigeräumt"
+                                    BoostState.Idle -> "Launcher-Bildcache leeren"
+                                    BoostState.Running -> "Bildcache wird geleert …"
+                                    is BoostState.Done -> "Bildcache geleert • ${size(boost.result.ramFreeAfter)} RAM verfügbar"
                                 },
                                 fontSize = 13.sp,
                                 color = theme.textMuted,

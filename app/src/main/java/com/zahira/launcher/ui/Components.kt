@@ -36,6 +36,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -43,6 +45,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.PaintingStyle
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -54,6 +61,13 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.zahira.launcher.data.AppArtwork
+import com.zahira.launcher.zahira
+import kotlinx.coroutines.awaitCancellation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -132,26 +146,53 @@ fun FocusCard(
     selected: Boolean = false,
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     contentAlignment: Alignment = Alignment.Center,
+    focusContent: Boolean = true,
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
     val theme = LocalZTheme.current
-    val focused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (focused) focusedScale else 1f, tween(140), label = "focusScale")
+    val focusState = interactionSource.collectIsFocusedAsState()
+    val lowRam = LocalContext.current.zahira.performanceProfile.constrained
+    val focused = if (lowRam && !focusContent) false else focusState.value
+    // On a memory-constrained TV avoid a per-card composited graphics layer entirely.
+    val transform = if (lowRam) Modifier else {
+        val scale by animateFloatAsState(if (focused) focusedScale else 1f, tween(140), label = "focusScale")
+        Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+    }
     val borderColor = when {
         focused -> theme.accent
         selected -> theme.accent.copy(alpha = 0.55f)
         else -> Color.Transparent
     }
+    val chrome = if (lowRam) Modifier.drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val fill = Paint().apply { isAntiAlias = true }
+        val stroke = Paint().apply {
+            isAntiAlias = true
+            style = PaintingStyle.Stroke
+            strokeWidth = 4.dp.toPx()
+        }
+        onDrawWithContent {
+            val active = focusState.value
+            fill.color = if (active) theme.surfaceFocused else theme.surface
+            drawIntoCanvas { it.drawOutline(outline, fill) }
+            drawContent()
+            val edge = if (active) theme.accent else if (selected) theme.accent.copy(alpha = 0.55f) else Color.Transparent
+            if (edge.alpha > 0f) {
+                stroke.color = edge
+                drawIntoCanvas { it.drawOutline(outline, stroke) }
+            }
+        }
+    } else Modifier.background(if (focused) theme.surfaceFocused else theme.surface)
+        .border(BorderStroke(2.dp, borderColor), shape)
     Box(
         modifier = modifier
-            .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .then(if (lowRam) Modifier else Modifier.zIndex(if (focused) 1f else 0f))
+            .then(transform)
             .clip(shape)
-            .background(if (focused) theme.surfaceFocused else theme.surface)
-            .border(BorderStroke(2.dp, borderColor), shape)
+            .then(chrome)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .tvClickable(interactionSource, onLongClick, onClick),
         contentAlignment = contentAlignment,
@@ -188,9 +229,25 @@ fun AppCard(
 ) {
     val theme = LocalZTheme.current
     val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
+    val lowRam = LocalContext.current.zahira.performanceProfile.constrained
+    val focusState = interaction.collectIsFocusedAsState()
+    val focused = if (lowRam) false else focusState.value
     val focusSink = LocalAppFocusSink.current
-    LaunchedEffect(focused) { if (focused) focusSink(app.tint) }
+    val repository = LocalContext.current.zahira.appRepository
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var artwork by remember(app.artworkKey) { mutableStateOf<AppArtwork?>(null) }
+    LaunchedEffect(app.artworkKey, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                artwork = repository.loadArtwork(app)
+                awaitCancellation()
+            } finally {
+                // A stopped activity must not retain all decoded images.
+                artwork = null
+            }
+        }
+    }
+    LaunchedEffect(focused, artwork?.tint) { if (focused) focusSink(artwork?.tint) }
     Column(modifier) {
         FocusCard(
             onClick = onClick,
@@ -200,9 +257,10 @@ fun AppCard(
             interactionSource = interaction,
             focusedScale = if (moving) 1.14f else 1.08f,
             selected = moving,
+            focusContent = false,
         ) {
-            val banner = app.banner
-            val icon = app.icon
+            val banner = artwork?.banner
+            val icon = artwork?.icon
             if (banner != null) {
                 Image(
                     bitmap = banner,
@@ -212,7 +270,7 @@ fun AppCard(
                 )
             } else {
                 // Selbst erzeugtes Banner in der Farbe des App-Symbols.
-                val tint = app.tint?.let { Color(it) } ?: theme.accent
+                val tint = artwork?.tint?.let { Color(it) } ?: theme.accent
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -303,6 +361,7 @@ fun QuickTile(
         modifier = modifier.width(136.dp).height(78.dp),
         focusRequester = focusRequester,
         selected = highlighted,
+        focusContent = false,
         contentAlignment = Alignment.CenterStart,
     ) { focused ->
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {

@@ -1,5 +1,11 @@
 package com.zahira.launcher.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -12,6 +18,10 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 
 @Immutable
 data class ZTheme(
@@ -31,6 +41,14 @@ data class ZTheme(
 
 object ZThemes {
     val all = listOf(
+        ZTheme(
+            id = "studio", name = "Cinema",
+            backgroundTop = Color(0xFF101D2D), backgroundBottom = Color(0xFF080D16),
+            glow = Color(0xFF365071), secondaryGlow = Color(0xFF14283F),
+            surface = Color(0xFF202C3A), surfaceFocused = Color(0xFF384A60),
+            accent = Color(0xFFE4F0FF), onAccent = Color(0xFF13243A),
+            text = Color(0xFFF0F5FC), textMuted = Color(0xFFACBFD3),
+        ),
         ZTheme(
             id = "midnight", name = "Mitternacht",
             backgroundTop = Color(0xFF0B1020), backgroundBottom = Color(0xFF141B35),
@@ -110,7 +128,32 @@ fun ZahiraTheme(theme: ZTheme, content: @Composable () -> Unit) {
 }
 
 /** Hintergrund mit Farbverlauf. Die Pinsel werden nur bei Größen- oder Designwechsel neu gebaut. */
-fun Modifier.launcherBackground(theme: ZTheme): Modifier = drawWithCache {
+fun Modifier.launcherBackground(theme: ZTheme, constrained: Boolean = false): Modifier = drawWithCache {
+    if (constrained) {
+        // Rasterise the static ambience once at 1/4 linear resolution, not on every focus frame.
+        // Android's unchanged output remains 1080p. Text, controls and cards remain full resolution.
+        val w = 480
+        val h = (w.toFloat() * size.height / size.width.coerceAtLeast(1f)).roundToInt().coerceIn(128, 480)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), theme.backgroundTop.toArgb(), theme.backgroundBottom.toArgb(), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        val rightX = w * .88f
+        val rightY = h * .02f
+        val topRadius = w * .55f
+        paint.shader = RadialGradient(rightX, rightY, topRadius, theme.glow.copy(alpha = .22f).toArgb(), Color.Transparent.toArgb(), Shader.TileMode.CLAMP)
+        canvas.drawCircle(rightX, rightY, topRadius, paint)
+        val leftX = w * .05f
+        val leftY = h * 1.05f
+        val bottomRadius = w * .45f
+        paint.shader = RadialGradient(leftX, leftY, bottomRadius, theme.secondaryGlow.copy(alpha = .14f).toArgb(), Color.Transparent.toArgb(), Shader.TileMode.CLAMP)
+        canvas.drawCircle(leftX, leftY, bottomRadius, paint)
+        val image = bitmap.asImageBitmap()
+        onDrawBehind {
+            drawImage(image, dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)))
+        }
+    } else {
     val base = Brush.verticalGradient(listOf(theme.backgroundTop, theme.backgroundBottom))
     val topRight = Offset(size.width * 0.88f, size.height * 0.02f)
     val topRadius = size.width * 0.55f
@@ -122,5 +165,6 @@ fun Modifier.launcherBackground(theme: ZTheme): Modifier = drawWithCache {
         drawRect(base)
         drawCircle(brush = topGlow, radius = topRadius, center = topRight)
         drawCircle(brush = bottomGlow, radius = bottomRadius, center = bottomLeft)
+    }
     }
 }
